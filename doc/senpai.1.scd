@@ -235,8 +235,8 @@ _name_ is matched case-insensitively.  It can be one of the following:
 
 *UPLOAD* [file path]
 	Upload a local file to the bouncer. If no path is given, upload the
-	current clipboard content instead (requires *wl-paste* on Wayland or
-	*xclip* on X11; Linux only).
+	current clipboard content instead (on Linux, requires *wl-paste* on Wayland
+	or *xclip* on X11).
 
 *SCREENSHOT*
 	Take and upload a screenshot to the bouncer.
