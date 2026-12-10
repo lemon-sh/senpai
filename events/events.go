@@ -1,8 +1,6 @@
 package events
 
 import (
-	"image"
-
 	"go.rockorager.dev/vaxis"
 )
 
@@ -34,10 +32,6 @@ type EventClickLink struct {
 type EventClickChannel struct {
 	EventClick
 	Channel string
-}
-
-type EventImageLoaded struct {
-	Image image.Image // nil if error
 }
 
 type EventFileUpload struct {

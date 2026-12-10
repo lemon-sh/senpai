@@ -84,13 +84,7 @@ senpai eats these events for eg selecting channels.*
 
 # OPENING LINKS
 
-In order to open links, refer to your terminal manual. On most terminals,
-opening links is done by holding CTRL, or SHIFT, while clicking the link.
-On the *foot* terminal, links can be opened by pressing CTRL+SHIFT+O.
-
-A simple left click with no modifiers will make senpai try to preview the link,
-or open it. In order to skip the preview, open the link with a modifier, as
-specified above, instead of an unmodified left click.
+By simply clicking a link it will be opened.
 
 # KEYBOARD SHORTCUTS
 

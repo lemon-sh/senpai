@@ -5,11 +5,6 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
-	"html"
-	"image"
-	_ "image/gif"
-	_ "image/jpeg"
-	_ "image/png"
 	"io"
 	"mime"
 	"net"
@@ -17,7 +12,6 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
-	"regexp"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -144,9 +138,6 @@ type App struct {
 	lastCloseTime   time.Time
 
 	lastConfirm string
-
-	imageLoading bool
-	imageOverlay bool
 
 	uploadingProgress *float64
 
@@ -659,11 +650,6 @@ func (app *App) handleUIEvent(ev interface{}) bool {
 		app.handleLinkEvent(ev)
 	case *events.EventClickChannel:
 		app.handleChannelEvent(ev)
-	case *events.EventImageLoaded:
-		app.win.ShowImage(ev.Image)
-		if ev.Image == nil {
-			app.imageLoading = false
-		}
 	case *events.EventFileUpload:
 		if ev.Location != "" {
 			app.uploadingProgress = nil
@@ -740,14 +726,6 @@ func (app *App) handleMouseEvent(ev vaxis.Mouse) {
 	const memberItems = 3
 	x, y := ev.Col, ev.Row
 	w, h := app.win.Size()
-
-	if app.imageOverlay && ev.Button == vaxis.MouseLeftButton {
-		if ev.EventType == vaxis.EventPress {
-			app.win.ShowImage(nil)
-			app.imageOverlay = false
-		}
-		return
-	}
 
 	if ev.Button == vaxis.MouseLeftButton && (ev.EventType == vaxis.EventRelease || ev.EventType == vaxis.EventMotion) {
 		if app.win.ChannelColClicked() {
@@ -1212,107 +1190,11 @@ func (app *App) handleChannelEvent(ev *events.EventClickChannel) {
 	}
 }
 
-var patternOpenGraphImage = regexp.MustCompile(`<meta property="og:image" content="(.*?)"/?>`)
-var patternOpenGraphVideo = regexp.MustCompile(`<meta property="og:video"`)
-
-func (app *App) fetchImage(link string) (image.Image, error) {
-	userAgent := "senpai"
-	if v, ok := BuildVersion(); ok {
-		userAgent = "senpai/" + v
-	}
-
-	if u, err := url.Parse(link); err == nil {
-		changed := true
-		switch u.Host {
-		case "twitter.com", "x.com":
-			u.Host = "fixupx.com"
-		default:
-			changed = false
-		}
-		if changed {
-			link = u.String()
-		}
-	}
-
-	cHead := http.Client{
-		Timeout: 1500 * time.Millisecond,
-	}
-	req, err := http.NewRequest("HEAD", link, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("User-Agent", userAgent)
-	res, err := cHead.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("unexpected status code: %d", res.StatusCode)
-	}
-	contentType, _, err := mime.ParseMediaType(res.Header.Get("Content-Type"))
-	if err != nil {
-		return nil, fmt.Errorf("unexpected content type: %v", res.Header.Get("Content-Type"))
-	}
-	var isHTML bool
-	switch contentType {
-	case "image/gif", "image/jpeg", "image/png": // Actual image, fetch
-	case "text/html": // Might have an opengraph image, try fetching
-		isHTML = true
-	default:
-		return nil, fmt.Errorf("unexpected content type: %v", contentType)
-	}
-	if isHTML {
-		req, err := http.NewRequest("GET", link, nil)
-		if err != nil {
-			return nil, err
-		}
-		req.Header.Set("User-Agent", userAgent)
-		var previewSize int64 = 10 * 1024
-		if res.Header.Get("Accept-Ranges") == "bytes" {
-			req.Header.Set("Range", fmt.Sprintf("bytes=0-%v", previewSize))
-		}
-		res, err = cHead.Do(req)
-		if err != nil {
-			return nil, err
-		}
-		b, err := io.ReadAll(io.LimitReader(res.Body, previewSize))
-		res.Body.Close()
-		if err != nil {
-			return nil, fmt.Errorf("unexpected read error: %v", err)
-		}
-		if patternOpenGraphVideo.Match(b) {
-			// Do not display image (previews) of video objects
-			return nil, fmt.Errorf("video embed found")
-		}
-		m := patternOpenGraphImage.FindSubmatch(b)
-		if len(m) < 2 {
-			return nil, fmt.Errorf("image embed not found")
-		}
-		link = html.UnescapeString(string(m[1]))
-	}
-	cGet := http.Client{
-		Timeout: 5 * time.Second,
-	}
-	req, err = http.NewRequest("GET", link, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("User-Agent", userAgent)
-	res, err = cGet.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	img, _, err := app.win.DecodeImage(res.Body)
-	res.Body.Close()
-	if err != nil {
-		return nil, err
-	}
-	return img, nil
-}
-
 func (app *App) handleLinkEvent(ev *events.EventClickLink) {
-	open := func() {
+	if app.cfg.Transient || !app.cfg.LocalIntegrations {
+		return
+	}
+	go func() {
 		if strings.HasPrefix(ev.Link, "-") {
 			// Avoid injection of parameters.
 			// Sadly xdg-open does not support "--"...
@@ -1320,44 +1202,6 @@ func (app *App) handleLinkEvent(ev *events.EventClickLink) {
 		}
 		cmd := exec.Command("xdg-open", ev.Link)
 		cmd.Run()
-	}
-
-	if ev.Event.Modifiers == vaxis.ModCtrl {
-		if ev.Mouse {
-			// Only react to Ctrl+Click when mouse links are enabled.
-
-			// Explicit external link open requested with Ctrl+Click:
-			// just run xdg-open.
-			go open()
-		}
-		return
-	}
-
-	// Regular link open requested:
-	// Try fetching as an image and displaying a preview;
-	// fall back to xdg-open if mouse links are enabled.
-
-	app.imageLoading = true
-	go func() {
-		img, err := app.fetchImage(ev.Link)
-		if err != nil {
-			app.postEvent(event{
-				src: "*",
-				content: &events.EventImageLoaded{
-					Image: nil,
-				},
-			})
-			if ev.Mouse {
-				open()
-			}
-		} else {
-			app.postEvent(event{
-				src: "*",
-				content: &events.EventImageLoaded{
-					Image: img,
-				},
-			})
-		}
 	}()
 }
 

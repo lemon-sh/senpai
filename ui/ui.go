@@ -1,11 +1,8 @@
 package ui
 
 import (
-	"bytes"
 	"context"
 	"fmt"
-	"image"
-	"io"
 	"os"
 	"reflect"
 	"runtime"
@@ -13,9 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/disintegration/imaging"
 	"go.rockorager.dev/vaxis"
-	"go.rockorager.dev/vaxis/widgets/align"
 
 	"git.sr.ht/~delthas/senpai/events"
 	"git.sr.ht/~delthas/senpai/irc"
@@ -48,8 +43,6 @@ type ConfigColors struct {
 type Vaxis struct {
 	*vaxis.Vaxis
 	window vaxis.Window
-	xPixel int
-	yPixel int
 }
 
 type NotifyEvent struct {
@@ -92,8 +85,6 @@ type UI struct {
 	memberColClicked  bool
 
 	clickEvents []clickEvent
-
-	image vaxis.Image
 
 	mouseLinks bool
 
@@ -713,8 +704,6 @@ func (ui *UI) InputBackSearch() {
 
 func (ui *UI) Resize(size vaxis.Resize) {
 	ui.vx.Resize(size)
-	ui.vx.xPixel = size.XPixel
-	ui.vx.yPixel = size.YPixel
 	ui.Relayout()
 }
 
@@ -736,9 +725,6 @@ func (ui *UI) Relayout() {
 		ui.bs.ResizeTimeline(innerWidth, h-2, textWidth)
 	}
 	ui.ScrollToBuffer()
-	if ui.image != nil {
-		ui.image.Resize(w, h)
-	}
 	ui.vx.Refresh()
 }
 
@@ -756,35 +742,6 @@ func (ui *UI) Notify(title string, body string) {
 
 func (ui *UI) Highlights() int {
 	return ui.bs.Highlights()
-}
-
-func (ui *UI) ImageReady() bool {
-	if ui.image == nil {
-		return false
-	}
-	iw, ih := ui.image.CellSize()
-	return iw != 0 || ih != 0
-}
-
-func (ui *UI) ShowImage(img image.Image) bool {
-	if img == nil {
-		if ui.image != nil {
-			ui.image.Destroy()
-			ui.image = nil
-		}
-		return true
-	}
-
-	vi, err := ui.vx.NewImage(img)
-	if err != nil {
-		return false
-	}
-	w, h := ui.vx.window.Size()
-	w = w * 9 / 10
-	h = h * 9 / 10
-	vi.Resize(w, h)
-	ui.image = vi
-	return true
 }
 
 func (ui *UI) AsyncCompletions(id int, cs []Completion) {
@@ -837,11 +794,6 @@ func (ui *UI) Draw(members []irc.Member) {
 		ui.e.Draw(ui.vx, 9+ui.config.NickColWidth, h-2, hint)
 	} else {
 		ui.e.Draw(ui.vx, 9+ui.channelWidth+ui.config.NickColWidth, h-1, hint)
-	}
-
-	if ui.image != nil {
-		iw, ih := ui.image.CellSize()
-		ui.image.Draw(align.Center(ui.vx.window, iw, ih))
 	}
 
 	ui.vx.Render()
@@ -1037,69 +989,4 @@ func (ui *UI) drawVerticalMemberList(vx *Vaxis, x0, y0, width, height int, b *bu
 
 		printString(vx, &x, y, name)
 	}
-}
-
-func (ui *UI) DecodeImage(r io.Reader) (image.Image, string, error) {
-	var b bytes.Buffer
-	tr := io.TeeReader(io.LimitReader(r, 1<<20), &b)
-	o := exifOrientation(tr)
-	r = io.MultiReader(&b, r)
-
-	img, format, err := image.Decode(r)
-	if err != nil {
-		return img, format, err
-	}
-
-	img = ui.maybeResizeImage(img, o)
-	switch o {
-	case 3:
-		img = imaging.Rotate180(img)
-	case 6:
-		img = imaging.Rotate270(img)
-	case 8:
-		img = imaging.Rotate90(img)
-	}
-	return img, format, nil
-}
-
-func (ui *UI) maybeResizeImage(img image.Image, exifOrientation int) image.Image {
-	if ui.vx.xPixel <= 0 || ui.vx.yPixel <= 0 {
-		return img
-	}
-	w, h := ui.vx.window.Size()
-	w = w * 9 / 10
-	h = h * 9 / 10
-	if w <= 0 || h <= 0 {
-		return img
-	}
-	wp := img.Bounds().Dx()
-	hp := img.Bounds().Dy()
-	switch exifOrientation {
-	case 6, 8:
-		wp, hp = hp, wp
-	}
-	cellPixW := ui.vx.xPixel / w
-	cellPixH := ui.vx.yPixel / h
-	columns := (wp + cellPixW - 1) / cellPixW
-	lines := (hp + cellPixH - 1) / cellPixH
-	if columns <= w && lines <= h {
-		return img
-	}
-	sfX := float64(w) / float64(columns)
-	sfY := float64(h) / float64(lines)
-	nwp := wp
-	nhp := hp
-	switch {
-	case sfX < sfY:
-		nwp = int(sfX * float64(wp))
-		nhp = int(sfX * float64(hp))
-	case sfX > sfY:
-		nwp = int(sfY * float64(wp))
-		nhp = int(sfY * float64(hp))
-	}
-	switch exifOrientation {
-	case 6, 8:
-		nwp, nhp = nhp, nwp
-	}
-	return imaging.Resize(img, nwp, nhp, imaging.NearestNeighbor)
 }
