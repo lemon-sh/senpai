@@ -1194,15 +1194,7 @@ func (app *App) handleLinkEvent(ev *events.EventClickLink) {
 	if app.cfg.Transient || !app.cfg.LocalIntegrations {
 		return
 	}
-	go func() {
-		if strings.HasPrefix(ev.Link, "-") {
-			// Avoid injection of parameters.
-			// Sadly xdg-open does not support "--"...
-			return
-		}
-		cmd := exec.Command("xdg-open", ev.Link)
-		cmd.Run()
-	}()
+	go openLink(ev.Link)
 }
 
 func (app *App) upload(url string, r io.Reader, size int64, filename, mimetype string) (string, error) {
